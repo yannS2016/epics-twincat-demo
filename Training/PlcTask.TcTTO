@@ -7,9 +7,6 @@
     <PouCall>
       <Name>PRG_PMPS</Name>
     </PouCall>
-    <PouCall>
-      <Name>PRG_PTP</Name>
-    </PouCall>
     <TaskFBGuid>{9dd9eb6d-26c2-4731-b5ee-c558cee3f6b4}</TaskFBGuid>
     <Fb_init>{141a4637-0801-466f-ad7c-efde12663a75}</Fb_init>
     <Fb_exit>{9cb0e311-438a-4b08-b261-32e7f8ff3ddb}</Fb_exit>
