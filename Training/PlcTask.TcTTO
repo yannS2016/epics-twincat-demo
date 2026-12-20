@@ -5,6 +5,9 @@
     <CycleTime>10000</CycleTime>
     <Priority>20</Priority>
     <PouCall>
+      <Name>PRG_PMPS</Name>
+    </PouCall>
+    <PouCall>
       <Name>PRG_PTP</Name>
     </PouCall>
     <TaskFBGuid>{9dd9eb6d-26c2-4731-b5ee-c558cee3f6b4}</TaskFBGuid>

@@ -15,18 +15,6 @@ VAR
         AxisRef := GVL_Axes.Axes[1],
         iPersistentDataStorage := fbPersistentDataStorage
 	) ;
-	{attribute 'pytmc' := '
-		axis-link: GVL_Axes.Axes[2]
-		pv: TST:MOTION:SO23HS
-	'}
-    {attribute 'TcLinkTo' := '.fbLimSwStatus.bLimitBwd := TIIB[EL7047_E5]^STM Status^Status^Digital input 1;
-                              .fbEncoderScaling.nRawEncoderUDINT  := TIIB[EL5101_E3]^ENC Status compact^Counter value
-	'}
-   	fbPtpso23hs : FB_MotionStageNC(	
-		sName := 'SO23HS',
-        AxisRef := GVL_Axes.Axes[2],
-        iPersistentDataStorage := fbPersistentDataStorage
-	) ;
 	bFirstScan: BOOL := TRUE;
     {attribute 'pytmc' := '
 		pv: TST:MOTION:SO23HS:SIM:Enable
@@ -79,25 +67,12 @@ END_VAR
     fbptpht23.SetVelocity(
         Velocity     := 1.0
     );
-	fbPtpso23hs.SetModeEnableLimits(
-        LimBackward := TRUE,
-        LimForward := TRUE,
-        HomeEnable  := FALSE,
-        BrakeMode   := E_StageBrakeMode.IF_ENABLED,
-        EnableMode  := E_StageEnableMode.DURING_MOTION,
-        HomeMode    := E_EpicsHomeCmd.LOW_LIMIT,
-        UserEnable  := TRUE,
-        HardwareEnable := TRUE
-    );
-    fbPtpso23hs.SetVelocity(
-        Velocity     := 1.0
-    );
     bFirstScan := FALSE;
 END_IF
 
 fbptpht23();
-fbPtpso23hs();
-fSimPos := fbPtpso23hs.MotionStatus.fActPosition;
+// The SO23HS stage belongs to PRG_PMPS, which runs first in the same task
+fSimPos := PRG_PMPS.fbPtpso23hs.MotionStatus.fActPosition;
 bSearching := bSimEnable AND ABS(fSimPos) > 1.0E9;
 rtSearching(CLK := bSearching);
 IF rtSearching.Q THEN
@@ -105,7 +80,7 @@ IF rtSearching.Q THEN
 END_IF
 IF NOT bSearching THEN
     fLastPos := fSimPos;
-    IF NOT fbPtpso23hs.MotionStatus.bBusy THEN
+    IF NOT PRG_PMPS.fbPtpso23hs.MotionStatus.bBusy THEN
         nSearches := 0;
     END_IF
 END_IF
@@ -115,7 +90,7 @@ bPulse := fbTravel.Q AND NOT fbPulseLen.Q;
 bHitFwd := FALSE;
 bHitHome := FALSE;
 IF bSearching THEN
-    CASE fbPtpso23hs.HomeMode OF
+    CASE PRG_PMPS.fbPtpso23hs.HomeMode OF
         E_EpicsHomeCmd.HIGH_LIMIT:
             bHitFwd := bPulse;
         E_EpicsHomeCmd.HOME_VIA_LOW:
@@ -133,9 +108,9 @@ IF bSearching THEN
     END_CASE
 END_IF
 IF bSimEnable THEN
-    fbPtpso23hs.EnableLimits(ForwardEnable := NOT bHitFwd, BackwardEnable := TRUE, HomeEnable := bHitHome);
+    PRG_PMPS.fbPtpso23hs.EnableLimits(ForwardEnable := NOT bHitFwd, BackwardEnable := TRUE, HomeEnable := bHitHome);
 ELSIF bSimWas THEN
-    fbPtpso23hs.EnableLimits(ForwardEnable := TRUE, BackwardEnable := TRUE, HomeEnable := FALSE);
+    PRG_PMPS.fbPtpso23hs.EnableLimits(ForwardEnable := TRUE, BackwardEnable := TRUE, HomeEnable := FALSE);
 END_IF
 bSimWas := bSimEnable;
 fbPersistentDataStorage();]]></ST>

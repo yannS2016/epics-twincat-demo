@@ -1,0 +1,196 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="PRG_PMPS" Id="{98d9ce8d-4fd0-4231-8564-ac32797f7389}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    PMPS state mover TST:PF on the SO23HS axis, with a simulated arbiter (FB_DummyArbIO).
+
+    This program owns the SO23HS stage: the state mover writes to the stage while
+    it initialises, so the stage is declared before it in the same program.
+    PRG_PTP uses the stage for its homing simulation.
+
+    PMPS holds the axis while the state is unknown, and keeps it within the state
+    bounds at a state. Set STATE:PMPS:MAINT to home it or move it freely.
+
+    The state positions are inside the NC soft limits (1 to 60).
+
+    Homing lock: the axis is incremental, so state requests are dropped until the
+    stage is homed (TST:PF:HOME_LOCK_RBV).
+
+    Test hooks, both off by default:
+    - TST:PF:PWR_OVR keeps the axis powered while PMPS withholds it. The stage is in
+      ALWAYS mode, the only mode where the override acts.
+    - TST:PF:ARB:HOLD stops the simulated arbiter, so PMPS does not authorize a new
+      transition until it is released. Set it before the state request. The stage
+      watchdog (nWatchDogTime, 5 s) still ends a move that waits longer.
+*)
+PROGRAM PRG_PMPS
+VAR
+    fbPersistentDataStorage : LCLS_Tc_DevAbs.FB_PersistentDataStorage;
+    {attribute 'pytmc' := '
+        axis-link: GVL_Axes.Axes[2]
+        pv: TST:MOTION:SO23HS
+    '}
+    {attribute 'TcLinkTo' := '.fbLimSwStatus.bLimitBwd := TIIB[EL7047_E5]^STM Status^Status^Digital input 1;
+                              .fbEncoderScaling.nRawEncoderUDINT  := TIIB[EL5101_E3]^ENC Status compact^Counter value
+    '}
+    fbPtpso23hs : FB_MotionStageNC(
+        sName := 'SO23HS',
+        AxisRef := GVL_Axes.Axes[2],
+        iPersistentDataStorage := fbPersistentDataStorage
+    );
+    aiMotionStage : ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF I_MotionStage := [fbPtpso23hs];
+
+    {attribute 'pytmc' := '
+        pv: TST:PF:STATE
+        io: io
+        array: 1..1 | 1..4
+        expand-names: M1
+    '}
+    astPositionState : ARRAY[1..MotionConstants.MAX_STATE_MOTORS] OF ARRAY[1..GeneralConstants.MAX_STATES] OF ST_PositionState;
+    stDefault : ST_PositionState := (
+        fDelta := 0.5,
+        bMoveOk := TRUE,
+        bValid := TRUE,
+        bUseRawCounts := FALSE
+    );
+    afbStateConfig : ARRAY[1..4] OF FB_PMPSStateConfigurator[
+        (stPositionState := astPositionState[1][E_PMPSState.OUT], stDefault := stDefault, bSetDefault := TRUE, sName := 'OUT', fPosition := 10.0, sPmpsState := 'TST:PF-OUT'),
+        (stPositionState := astPositionState[1][E_PMPSState.TARGET1A], stDefault := stDefault, bSetDefault := TRUE, sName := 'TARGET1A', fPosition := 20.0, sPmpsState := 'TST:PF-TARGET1A'),
+        (stPositionState := astPositionState[1][E_PMPSState.TARGET1B], stDefault := stDefault, bSetDefault := TRUE, sName := 'TARGET1B', fPosition := 30.0, sPmpsState := 'TST:PF-TARGET1B'),
+        (stPositionState := astPositionState[1][E_PMPSState.TARGET1C], stDefault := stDefault, bSetDefault := TRUE, sName := 'TARGET1C', fPosition := 40.0, sPmpsState := 'TST:PF-TARGET1C')
+    ];
+
+    {attribute 'pytmc' := '
+        pv: TST:PF:STATE:SET
+        io: io
+    '}
+    eEnumSet : E_PMPSState;
+    {attribute 'pytmc' := '
+        pv: TST:PF:STATE:GET
+        io: i
+    '}
+    eEnumGet : E_PMPSState;
+
+    {attribute 'pytmc' := 'pv: PLC:Training:FFO:01'}
+    fbFFHWO : FB_HardwareFFOutput;
+    {attribute 'pytmc' := 'pv: PLC:Training:ARB:01'}
+    fbArbiter : FB_Arbiter(1);
+    // Simulated arbiter I/O, this PLC has no PMPS link
+    fbSubSysIO : FB_DummyArbIO;
+    // Reads /home/ecs-user/pmpsdb/plc-tst-motion.json on the PLC
+    fbStandardPMPSDB : FB_Standard_PMPSDB(
+        sPlcName := 'plc-tst-motion',
+        sDirectory := '/home/ecs-user/pmpsdb/',
+        io_fbFFHWO := fbFFHWO
+    );
+
+    {attribute 'pytmc' := 'pv: TST:PF'}
+    fbPositionStatePMPSND : FB_PositionStatePMPSND(
+        aiMotionStage := aiMotionStage,
+        astPositionState := astPositionState,
+        nActiveMotorCount := 1,
+        eEnumSet := eEnumSet,
+        eEnumGet := eEnumGet,
+        bEnableMotion := TRUE,
+        eMotionRequestPolicy := E_MotionRequestPolicy.INTERRUPT,
+        bEnableBeamParams := TRUE,
+        bEnablePositionLimits := TRUE,
+        bReadDBNow := TRUE,
+        bFileReaderBusy := MOTION_GVL.fbPmpsFileReader.bBusy,
+        bFileReaderError := MOTION_GVL.fbPmpsFileReader.bError,
+        fbFFHWO := fbFFHWO,
+        fbArbiter := fbArbiter,
+        sDeviceName := 'TST:PF',
+        sTransitionKey := 'TST:PF-TRANSITION'
+    );
+    // TRUE: the stage is not homed, state requests are dropped
+    {attribute 'pytmc' := '
+        pv: TST:PF:HOME_LOCK
+        io: i
+        field: ZNAM UNLOCKED
+        field: ONAM LOCKED
+        field: DESC State moves locked until homed
+    '}
+    bHomeLock : BOOL := TRUE;
+
+    {attribute 'pytmc' := '
+        pv: TST:PF:PWR_OVR
+        io: io
+        field: ZNAM OFF
+        field: ONAM ON
+        field: DESC Keep power while PMPS withholds it
+    '}
+    bPowerOverride : BOOL;
+    fbPowerOverride : FB_PowerOverride(bEnabled := FALSE);
+
+    {attribute 'pytmc' := '
+        pv: TST:PF:ARB:HOLD
+        io: io
+        field: ZNAM RELEASED
+        field: ONAM HELD
+        field: DESC Test only, hold the arbiter grant
+    '}
+    bArbiterHold : BOOL;
+    // Library setting with no input on the state mover: TRUE moves after the arbiter timeout
+    bMoveOnArbiterTimeout : REFERENCE TO BOOL;
+
+    bFirstScan : BOOL := TRUE;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF bFirstScan THEN
+    fbPtpso23hs.SetModeEnableLimits(
+        LimBackward := TRUE,
+        LimForward := TRUE,
+        HomeEnable := FALSE,
+        BrakeMode := E_StageBrakeMode.IF_ENABLED,
+        EnableMode := E_StageEnableMode.ALWAYS,
+        HomeMode := E_EpicsHomeCmd.LOW_LIMIT,
+        UserEnable := TRUE,
+        HardwareEnable := TRUE
+    );
+    fbPtpso23hs.SetVelocity(
+        Velocity := 1.0
+    );
+    fbPtpso23hs.AssignPowerOverride(
+        iPowerOverride := fbPowerOverride
+    );
+    bFirstScan := FALSE;
+END_IF
+
+fbStandardPMPSDB(
+    bEnable := TRUE
+);
+
+fbPowerOverride.Enabled := bPowerOverride;
+
+// Drop the request before the mover reads it
+bHomeLock := NOT fbPtpso23hs.MotionStatus.bHomed;
+IF bHomeLock THEN
+    eEnumSet := E_PMPSState.UNKNOWN;
+END_IF
+
+// Without this the mover authorizes the move itself after the 1 s arbiter timeout.
+// Restored only once the timeout has cleared, so that the release waits for the arbiter.
+bMoveOnArbiterTimeout REF= fbPositionStatePMPSND.fbCorePMPS.fbBPTM.bMoveOnArbiterTimeout;
+IF bArbiterHold THEN
+    bMoveOnArbiterTimeout := FALSE;
+ELSIF NOT fbPositionStatePMPSND.fbCorePMPS.fbBPTM.ArbiterTimeout THEN
+    bMoveOnArbiterTimeout := TRUE;
+END_IF
+
+fbPositionStatePMPSND();
+fbPtpso23hs();
+fbPersistentDataStorage();
+
+// A held arbiter never acknowledges a new request
+IF NOT bArbiterHold THEN
+    fbSubSysIO(
+        LA := fbArbiter,
+        FFO := fbFFHWO
+    );
+END_IF
+fbFFHWO.Execute();]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>
